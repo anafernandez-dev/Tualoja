@@ -34,7 +34,7 @@ async function inicializarCarruselDestacados() {
       const serviciosTexto = item.servicios ? item.servicios.slice(0, 3).join(" · ") : "";
       
       return `
-        <div class="card-alojamiento" onclick="window.location.href='alojamiento.html?id=${item.id}'" style="min-width: 260px; max-width: 280px; flex: 0 0 auto; background: #fff; border-radius: 18px; overflow: hidden; border: 1px solid rgba(27,22,127,0.1); box-shadow: 0 8px 20px rgba(0,0,0,0.06); cursor: pointer; transition: transform 0.2s ease;">
+        <div class="card-alojamiento" onclick="window.location.href='detalle.html?id=${encodeURIComponent(item.id)}'" style="min-width: 260px; max-width: 280px; flex: 0 0 auto; background: #fff; border-radius: 18px; overflow: hidden; border: 1px solid rgba(27,22,127,0.1); box-shadow: 0 8px 20px rgba(0,0,0,0.06); cursor: pointer; transition: transform 0.2s ease;">
           <img src="${fotoPortada}" alt="${item.titulo || 'Alojamiento'}" style="width: 100%; height: 180px; object-fit: cover;" />
           <div style="padding: 15px;">
             <h3 style="font-size: 16px; margin: 0 0 8px; color: #1b167f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${item.titulo || 'Sin título'}</h3>
