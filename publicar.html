@@ -640,16 +640,88 @@
           <textarea name="reglasExtra" rows="3" placeholder="Ej: No hacer ruidos molestos después de las 23 hs."></textarea>
         </section>
 
-        <section class="publish-section">
-          <h3>Política de cancelación</h3>
+        <section class="publish-section" id="secPoliticaCancelacion">
+  <h3>Política de cancelación y condiciones de reserva *</h3>
+  <p class="section-note">
+    Definí las reglas de cancelación, seña, confirmación y no presentación. TuAloja no procesa pagos ni cobra penalidades automáticamente: los acuerdos y devoluciones se coordinan directamente entre propietario y huésped.
+  </p>
 
-          <select name="cancelacion" required>
-            <option value="">Elegí una política</option>
-            <option value="Flexible">Flexible</option>
-            <option value="Moderada">Moderada</option>
-            <option value="No reembolsable">No reembolsable</option>
-          </select>
-        </section>
+  <div class="grid-2">
+    <div>
+      <label for="polTipo">Política de cancelación *</label>
+      <select id="polTipo" name="polTipo" required>
+        <option value="">Elegí una política</option>
+        <option value="flexible">Flexible (cancelación gratuita hasta 24 horas antes del ingreso)</option>
+        <option value="moderada">Moderada (cancelación gratuita hasta 7 días antes del ingreso)</option>
+        <option value="estricta">Estricta (cancelación gratuita hasta 14 días antes del ingreso)</option>
+        <option value="no_reembolsable">No reembolsable (sin devolución por cancelación según condiciones aceptadas)</option>
+      </select>
+      <small id="polPlazoTexto" class="help">Seleccioná una política para ver el plazo de referencia.</small>
+    </div>
+
+    <div>
+      <label for="polPenalidad">Penalidad aplicable (fuera de plazo o según política) *</label>
+      <select id="polPenalidad" name="polPenalidad" required>
+        <option value="">Elegí una penalidad</option>
+        <option value="25">25% del importe de la reserva</option>
+        <option value="50">50% del importe de la reserva</option>
+        <option value="100">100% del importe de la reserva</option>
+      </select>
+      <small class="help">Se informará claramente al huésped antes de reservar; su aplicación se coordina entre las partes.</small>
+    </div>
+  </div>
+
+  <div class="grid-3">
+    <div>
+      <label for="polSolicitaSena">¿Solicitás seña? *</label>
+      <select id="polSolicitaSena" name="polSolicitaSena" required>
+        <option value="">Elegí una opción</option>
+        <option value="no">No solicita seña</option>
+        <option value="si">Sí, solicita seña</option>
+      </select>
+    </div>
+
+    <div id="wrapSenaTipo" style="display:none;">
+      <label for="polSenaTipo">Tipo de seña *</label>
+      <select id="polSenaTipo" name="polSenaTipo">
+        <option value="porcentaje">Porcentaje (%)</option>
+        <option value="monto_fijo">Importe fijo (ARS)</option>
+      </select>
+    </div>
+
+    <div id="wrapSenaValor" style="display:none;">
+      <label for="polSenaValor">Porcentaje o importe de seña *</label>
+      <input id="polSenaValor" name="polSenaValor" type="number" min="1" step="any" placeholder="Ej: 30 o 20000" />
+    </div>
+  </div>
+
+  <div id="wrapSenaDetalle" style="display:none;">
+    <label for="polSenaDetalle">Detalle de la seña (opcional)</label>
+    <input id="polSenaDetalle" name="polSenaDetalle" placeholder="Ej: Se coordina directo con el anfitrión una vez aceptada la reserva" />
+  </div>
+
+  <div class="grid-2">
+    <div>
+      <label for="polConfirmacion">¿Cómo se confirma una reserva? *</label>
+      <select id="polConfirmacion" name="polConfirmacion" required>
+        <option value="">Elegí cómo se confirma</option>
+        <option value="Sujeta a confirmación del propietario">Sujeta a confirmación del propietario</option>
+        <option value="Se confirma al coordinar la seña con el propietario">Se confirma al coordinar la seña con el propietario</option>
+        <option value="Confirmación directa según disponibilidad y condiciones acordadas">Confirmación directa según disponibilidad y condiciones acordadas</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="polNoShow">¿Qué sucede si el huésped no se presenta? *</label>
+      <select id="polNoShow" name="polNoShow" required>
+        <option value="">Elegí qué sucede ante no presentación</option>
+        <option value="Se aplica la penalidad informada y se puede liberar la estadía tras coordinar">Se aplica la penalidad informada y se puede liberar la estadía tras coordinar</option>
+        <option value="Se considera no presentación y se evalúa según la política y seña acordada">Se considera no presentación y se evalúa según la política y seña acordada</option>
+        <option value="Se coordina directamente entre propietario y huésped según las condiciones aceptadas">Se coordina directamente entre propietario y huésped según las condiciones aceptadas</option>
+      </select>
+    </div>
+  </div>
+</section>
 
         <section class="publish-section">
           <h3>Fotos</h3>
@@ -1387,6 +1459,43 @@
     const dropzone = document.getElementById("dropzone");
     const contadorFotos = document.getElementById("contadorFotos");
     const submitBtn = document.getElementById("submitBtn");
+    const polTipo = document.getElementById("polTipo");
+const polPenalidad = document.getElementById("polPenalidad");
+const polSolicitaSena = document.getElementById("polSolicitaSena");
+const polSenaTipo = document.getElementById("polSenaTipo");
+const polSenaValor = document.getElementById("polSenaValor");
+const polSenaDetalle = document.getElementById("polSenaDetalle");
+const polConfirmacion = document.getElementById("polConfirmacion");
+const polNoShow = document.getElementById("polNoShow");
+const polPlazoTexto = document.getElementById("polPlazoTexto");
+
+const wrapSenaTipo = document.getElementById("wrapSenaTipo");
+const wrapSenaValor = document.getElementById("wrapSenaValor");
+const wrapSenaDetalle = document.getElementById("wrapSenaDetalle");
+
+const META_POLITICAS = {
+  flexible: { label: "Flexible", horasGracia: 24, plazoTexto: "Cancelación gratuita hasta 24 horas antes del ingreso." },
+  moderada: { label: "Moderada", horasGracia: 168, plazoTexto: "Cancelación gratuita hasta 7 días antes del ingreso." },
+  estricta: { label: "Estricta", horasGracia: 336, plazoTexto: "Cancelación gratuita hasta 14 días antes del ingreso." },
+  no_reembolsable: { label: "No reembolsable", horasGracia: 0, plazoTexto: "No se ofrece devolución por cancelación, sujeto a las condiciones informadas y aceptadas." }
+};
+
+function actualizarUIpolitica() {
+  const info = META_POLITICAS[polTipo?.value];
+  if (polPlazoTexto) {
+    polPlazoTexto.textContent = info ? info.plazoTexto : "Seleccioná una política para ver el plazo de referencia.";
+  }
+
+  const pideSena = polSolicitaSena?.value === "si";
+  if (wrapSenaTipo) wrapSenaTipo.style.display = pideSena ? "block" : "none";
+  if (wrapSenaValor) wrapSenaValor.style.display = pideSena ? "block" : "none";
+  if (wrapSenaDetalle) wrapSenaDetalle.style.display = pideSena ? "block" : "none";
+  if (polSenaValor) polSenaValor.required = pideSena;
+}
+
+polTipo?.addEventListener("change", actualizarUIpolitica);
+polSolicitaSena?.addEventListener("change", actualizarUIpolitica);
+actualizarUIpolitica();
 
     let fotos = [];
     let mapa = null;
@@ -1787,6 +1896,38 @@
           msg.textContent = "❌ Subí al menos una foto.";
           return;
         }
+        if (!polTipo.value || !polPenalidad.value || !polSolicitaSena.value || !polConfirmacion.value || !polNoShow.value) {
+  msg.textContent = "❌ Completá todos los campos de Política de cancelación y condiciones de reserva.";
+  return;
+}
+
+const solicitaSena = polSolicitaSena.value === "si";
+const senaValorNum = solicitaSena ? Number(polSenaValor.value) : 0;
+
+if (solicitaSena && (!senaValorNum || senaValorNum <= 0)) {
+  msg.textContent = "❌ Indicá un porcentaje o importe válido para la seña.";
+  return;
+}
+
+const metaPol = META_POLITICAS[polTipo.value];
+const penalidadNum = Number(polPenalidad.value);
+
+const politicaCancelacion = {
+  tipo: polTipo.value,
+  nombre: metaPol.label,
+  horasGraciaAntesIngreso: metaPol.horasGracia,
+  plazoCancelacionGratuita: metaPol.plazoTexto,
+  penalidadPorcentaje: penalidadNum,
+  sena: {
+    solicita: solicitaSena,
+    tipo: solicitaSena ? polSenaTipo.value : "ninguna",
+    valor: senaValorNum,
+    moneda: "ARS",
+    detalle: solicitaSena ? (polSenaDetalle.value.trim() || "") : ""
+  },
+  confirmacionReserva: polConfirmacion.value,
+  noPresentacion: polNoShow.value
+};
 
         msg.textContent = "Publicando...";
 
@@ -1834,7 +1975,8 @@
 
           checkinDesde: form.checkinDesde.value,
           checkoutHasta: form.checkoutHasta.value,
-          cancelacion: form.cancelacion.value,
+          cancelacion: `${metaPol.label} · Penalidad ${penalidadNum}%`,
+          politicaCancelacion,
 
           precio: Number(form.precio.value),
           maxNoches: Number(form.maxNoches.value || 30),
