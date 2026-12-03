@@ -846,6 +846,51 @@
         }
 
         const a = snap.data();
+        const polRaw = a.politicaCancelacion || {};
+const tipoPolNormalizado = polRaw.tipo || (() => {
+  const txt = String(a.cancelacion || "").toLowerCase();
+  if (txt.includes("flexible")) return "flexible";
+  if (txt.includes("moderada")) return "moderada";
+  if (txt.includes("estricta")) return "estricta";
+  return "no_reembolsable";
+})();
+
+const horasGraciaPorDefecto = {
+  flexible: 24,
+  moderada: 168,
+  estricta: 336,
+  no_reembolsable: 0
+};
+
+const plazoPorDefecto = {
+  flexible: "Cancelación gratuita hasta 24 horas antes del ingreso.",
+  moderada: "Cancelación gratuita hasta 7 días antes del ingreso.",
+  estricta: "Cancelación gratuita hasta 14 días antes del ingreso.",
+  no_reembolsable: "No se ofrece devolución por cancelación, sujeto a las condiciones informadas y aceptadas."
+};
+
+const politica = {
+  tipo: tipoPolNormalizado,
+  nombre: polRaw.nombre || limpiarTexto(a.cancelacion, "No reembolsable"),
+  horasGraciaAntesIngreso: polRaw.horasGraciaAntesIngreso ?? horasGraciaPorDefecto[tipoPolNormalizado] ?? 0,
+  plazoCancelacionGratuita: polRaw.plazoCancelacionGratuita || plazoPorDefecto[tipoPolNormalizado],
+  penalidadPorcentaje: Number(polRaw.penalidadPorcentaje ?? 50),
+  sena: {
+    solicita: Boolean(polRaw.sena?.solicita),
+    tipo: polRaw.sena?.tipo || "porcentaje",
+    valor: Number(polRaw.sena?.valor || 0),
+    moneda: polRaw.sena?.moneda || "ARS",
+    detalle: polRaw.sena?.detalle || ""
+  },
+  confirmacionReserva: polRaw.confirmacionReserva || "Sujeta a confirmación del propietario y acuerdo directo entre las partes.",
+  noPresentacion: polRaw.noPresentacion || a.politicaNoShow || "Si el huésped no se presenta sin aviso previo, se evalúa según las condiciones informadas y puede afectar futuras reservas."
+};
+
+const textoSena = politica.sena.solicita
+  ? (politica.sena.tipo === "monto_fijo"
+      ? `Sí ($${formatearPrecio(politica.sena.valor)} ${politica.sena.moneda})${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`
+      : `Sí (${politica.sena.valor}%)${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`)
+  : "No solicita seña";
 
         const fotos = Array.isArray(a.fotos) ? a.fotos : [];
         const fotoPortada = fotos.find(f => f.isCover)?.url || fotos[0]?.url || "";
@@ -931,6 +976,17 @@
                 <div class="detalle-info-left">
                   <div class="detalle-bloque">
                     <h3>Información del alojamiento</h3>
+                    <div class="detalle-bloque">
+  <h3>Política de cancelación y condiciones de reserva</h3>
+  <div class="detalle-lista">
+    <div class="detalle-item"><strong>Política de cancelación:</strong> ${escapeHTML(politica.nombre)}</div>
+    <div class="detalle-item"><strong>Plazo de cancelación gratuita:</strong> ${escapeHTML(politica.plazoCancelacionGratuita)}</div>
+    <div class="detalle-item"><strong>Penalidad aplicable:</strong> ${escapeHTML(String(politica.penalidadPorcentaje))}% del importe de la reserva (si corresponde según política y plazo; acordado directamente entre las partes)</div>
+    <div class="detalle-item"><strong>Condiciones de seña:</strong> ${escapeHTML(textoSena)}</div>
+    <div class="detalle-item"><strong>Confirmación de reserva:</strong> ${escapeHTML(politica.confirmacionReserva)}</div>
+    <div class="detalle-item"><strong>No presentación:</strong> ${escapeHTML(politica.noPresentacion)}</div>
+  </div>
+</div>
                     <div class="detalle-lista">
                       <div class="detalle-item"><strong>Tipo:</strong> ${escapeHTML(tipo)}</div>
                       <div class="detalle-item"><strong>Capacidad:</strong> ${huespedes} huéspedes</div>
