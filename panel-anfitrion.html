@@ -841,6 +841,53 @@
       return noches > 0 ? noches : null;
     }
 
+    function evaluarCancelacion(reserva, fechaCancelacionISO = new Date().toISOString()) {
+      const pol = reserva.politicaCancelacion || {
+        tipo: "no_reembolsable",
+        nombre: reserva.cancelacion || "No reembolsable",
+        horasGraciaAntesIngreso: 0,
+        plazoCancelacionGratuita: "Sin plazo gratuito o sujeto a condiciones acordadas.",
+        penalidadPorcentaje: 50,
+        sena: { solicita: false, tipo: "ninguna", valor: 0, moneda: "ARS" },
+        noPresentacion: reserva.politicaNoShow || "Se coordina directamente entre propietario y huésped."
+      };
+
+      const totalReserva = Number(reserva.total || 0);
+      const ahora = new Date(fechaCancelacionISO);
+      const ingreso = reserva.checkin ? new Date(`${reserva.checkin}T14:00:00`) : null;
+
+      let horasAntesIngreso = null;
+      let dentroPlazoGracia = false;
+
+      if (ingreso && !Number.isNaN(ingreso.getTime())) {
+        horasAntesIngreso = (ingreso.getTime() - ahora.getTime()) / (1000 * 60 * 60);
+        if (pol.tipo !== "no_reembolsable" && Number(pol.horasGraciaAntesIngreso || 0) > 0) {
+          dentroPlazoGracia = horasAntesIngreso >= Number(pol.horasGraciaAntesIngreso);
+        }
+      }
+
+      const aplicaPenalidad = pol.tipo === "no_reembolsable" ? true : !dentroPlazoGracia;
+      const penalidadPorcentaje = aplicaPenalidad ? Number(pol.penalidadPorcentaje || 0) : 0;
+      const montoPenalidadReferencial = Math.round((totalReserva * penalidadPorcentaje) / 100);
+
+      const condicionesDevolucion = !aplicaPenalidad
+        ? "Cancelación dentro del plazo gratuito: corresponde devolución íntegra de lo abonado/señado (si hubo pago previo), a coordinar directamente entre propietario y huésped. TuAloja no procesa devoluciones automáticamente."
+        : `Cancelación con penalidad informada del ${penalidadPorcentaje}% ($${montoPenalidadReferencial.toLocaleString("es-AR")} referenciales sobre $${totalReserva.toLocaleString("es-AR")}). Cualquier devolución, saldo de seña o compensación se coordina directamente entre propietario y huésped; TuAloja no cobra ni devuelve dinero automáticamente.`;
+
+      return {
+        fechaCancelacion: ahora.toISOString(),
+        politicaTipo: pol.tipo,
+        politicaNombre: pol.nombre,
+        horasAntesIngreso: horasAntesIngreso !== null ? Math.round(horasAntesIngreso) : null,
+        dentroPlazoGracia,
+        aplicaPenalidad,
+        penalidadPorcentaje,
+        montoPenalidadReferencial,
+        condicionesDevolucion,
+        noPresentacion: pol.noPresentacion,
+        estadoCoordinacion: "informada_pendiente_acuerdo"
+      };
+    }
     function coverFromFotos(item) {
       return item?.fotos?.find(f => f.isCover)?.url
         || item?.fotos?.[0]?.url
@@ -1031,10 +1078,14 @@
               ${r.mensaje ? `<p style="margin:12px 0 0; color:#4d5678;"><strong>Mensaje:</strong> ${escapeHTML(r.mensaje)}</p>` : ""}
 
               <div class="actions">
+               <div class="actions">
                 ${puedeAceptar ? `<button class="mini-btn success" type="button" data-accept="${r._docId}">Aceptar</button>` : ""}
                 ${puedeRechazar ? `<button class="mini-btn danger" type="button" data-reject="${r._docId}">Rechazar</button>` : ""}
                 <a class="mini-btn primary" href="detalle.html?id=${encodeURIComponent(r.alojamientoId || "")}">Ver alojamiento</a>
                 ${puedeChat ? `<a class="mini-btn" href="chat.html?reserva=${encodeURIComponent(r._docId)}">Abrir chat</a>` : ""}
+                ${!["cancelada", "rechazada"].includes(estado)
+                  ? `<button class="mini-btn danger" type="button" data-cancelar="${r._docId}">Informar cancelación</button>`
+                  : ""}
               </div>
             </div>
           </article>
