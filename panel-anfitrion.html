@@ -544,7 +544,7 @@
 
           <div class="actions" style="margin-top:12px;">
             <button id="btnSaveIcal" class="primary" type="button" style="padding:10px 14px; font-size:13px;">
-              Guardar enlace iCal
+              Guardar y sincronizar iCal
             </button>
           </div>
           <div id="icalStatusMsg" class="muted" style="margin-top:8px; font-size:13px;"></div>
@@ -653,6 +653,9 @@
       updateDoc
     } from "https://www.gstatic.com/firebasejs/12.10.0/firebase-firestore.js";
 
+    const ICAL_EXPORT_URL = "https://us-central1-tualoja-5210e.cloudfunctions.net/exportarIcal";
+    const ICAL_SYNC_URL = "https://us-central1-tualoja-5210e.cloudfunctions.net/sincronizarIcal";
+
     const secListings = document.getElementById("secListings");
     const secBookings = document.getElementById("secBookings");
     const secCalendar = document.getElementById("secCalendar");
@@ -682,13 +685,11 @@
     const hamburgerBtn = document.getElementById("hamburgerBtn");
     const headerActions = document.getElementById("headerActions");
 
-    // Modal Edit
     const editBackdrop = document.getElementById("editBackdrop");
     const editForm = document.getElementById("editForm");
     const closeEditModal = document.getElementById("closeEditModal");
     const cancelEditModal = document.getElementById("cancelEditModal");
 
-    // Modal Block
     const blockBackdrop = document.getElementById("blockBackdrop");
     const blockForm = document.getElementById("blockForm");
     const closeBlockModal = document.getElementById("closeBlockModal");
@@ -706,7 +707,6 @@
     let listingsCache = [];
     let bookingsCache = [];
 
-    // Manejo de pestañas
     function setActiveTab(activeBtn) {
       [tabListings, tabBookings, tabCalendar, tabBilling].forEach(btn => btn?.classList.remove("active"));
       activeBtn?.classList.add("active");
@@ -729,14 +729,12 @@
     tabCalendar?.addEventListener("click", () => showTab("calendar"));
     tabBilling?.addEventListener("click", () => showTab("billing"));
 
-    // Menú Responsive
     if (hamburgerBtn) {
       hamburgerBtn.addEventListener("click", () => {
         headerActions.classList.toggle("nav-open");
       });
     }
 
-    // Modal Edit Events
     if (closeEditModal) closeEditModal.addEventListener("click", () => editBackdrop.style.display = "none");
     if (cancelEditModal) cancelEditModal.addEventListener("click", () => editBackdrop.style.display = "none");
 
@@ -763,6 +761,7 @@
         }
 
         renderListings();
+        refrescarPanelIcal();
         editBackdrop.style.display = "none";
       } catch (err) {
         console.error("Error al actualizar: ", err);
@@ -770,15 +769,14 @@
       }
     });
 
-    // Modal Block Events
     if (btnOpenBlockModal) {
       btnOpenBlockModal.addEventListener("click", () => {
         if (!listingsCache.length) {
           alert("Primero necesitás publicar un alojamiento para poder bloquear sus fechas.");
           return;
         }
-        
-        blockAlojamientoId.innerHTML = listingsCache.map(l => 
+
+        blockAlojamientoId.innerHTML = listingsCache.map(l =>
           `<option value="${l._docId}">${escapeHTML(l.titulo)}</option>`
         ).join("");
 
@@ -806,6 +804,7 @@
           checkin,
           checkout,
           status: "confirmada",
+          estado: "confirmada",
           esBloqueoManual: true,
           anfitrionId: currentUser.uid,
           anfitrionEmail: currentUser.email || "",
@@ -853,69 +852,48 @@
       try { return num.toLocaleString("es-AR"); } catch { return String(num); }
     }
 
+    function normalizarIsoFecha(valor) {
+      if (!valor) return "";
+      if (typeof valor === "string") {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(valor.trim())) return valor.trim();
+        const d = new Date(valor);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+      }
+      if (typeof valor.toDate === "function") {
+        const d = valor.toDate();
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+      }
+      const d = new Date(valor);
+      return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+    }
+
+    function obtenerCheckinReserva(r) {
+      return r.checkin || r.checkIn || normalizarIsoFecha(r.fechaInicio) || "";
+    }
+
+    function obtenerCheckoutReserva(r) {
+      return r.checkout || r.checkOut || normalizarIsoFecha(r.fechaFin) || "";
+    }
+
     function formatDate(fecha) {
-      if (!fecha) return "-";
-      const d = new Date(fecha + "T00:00:00");
-      if (Number.isNaN(d.getTime())) return fecha;
+      const iso = normalizarIsoFecha(fecha);
+      if (!iso) return "-";
+      const d = new Date(iso + "T00:00:00");
+      if (Number.isNaN(d.getTime())) return iso;
       return d.toLocaleDateString("es-AR");
     }
 
     function calcularNoches(checkin, checkout) {
-      if (!checkin || !checkout) return null;
-      const d1 = new Date(checkin + "T00:00:00");
-      const d2 = new Date(checkout + "T00:00:00");
+      const ini = normalizarIsoFecha(checkin);
+      const fin = normalizarIsoFecha(checkout);
+      if (!ini || !fin) return null;
+      const d1 = new Date(ini + "T00:00:00");
+      const d2 = new Date(fin + "T00:00:00");
       const diff = d2 - d1;
       const noches = diff / (1000 * 60 * 60 * 24);
       return noches > 0 ? noches : null;
     }
 
-    function evaluarCancelacion(reserva, fechaCancelacionISO = new Date().toISOString()) {
-      const pol = reserva.politicaCancelacion || {
-        tipo: "no_reembolsable",
-        nombre: reserva.cancelacion || "No reembolsable",
-        horasGraciaAntesIngreso: 0,
-        plazoCancelacionGratuita: "Sin plazo gratuito o sujeto a condiciones acordadas.",
-        penalidadPorcentaje: 50,
-        sena: { solicita: false, tipo: "ninguna", valor: 0, moneda: "ARS" },
-        noPresentacion: reserva.politicaNoShow || "Se coordina directamente entre propietario y huésped."
-      };
-
-      const totalReserva = Number(reserva.total || 0);
-      const ahora = new Date(fechaCancelacionISO);
-      const ingreso = reserva.checkin ? new Date(`${reserva.checkin}T14:00:00`) : null;
-
-      let horasAntesIngreso = null;
-      let dentroPlazoGracia = false;
-
-      if (ingreso && !Number.isNaN(ingreso.getTime())) {
-        horasAntesIngreso = (ingreso.getTime() - ahora.getTime()) / (1000 * 60 * 60);
-        if (pol.tipo !== "no_reembolsable" && Number(pol.horasGraciaAntesIngreso || 0) > 0) {
-          dentroPlazoGracia = horasAntesIngreso >= Number(pol.horasGraciaAntesIngreso);
-        }
-      }
-
-      const aplicaPenalidad = pol.tipo === "no_reembolsable" ? true : !dentroPlazoGracia;
-      const penalidadPorcentaje = aplicaPenalidad ? Number(pol.penalidadPorcentaje || 0) : 0;
-      const montoPenalidadReferencial = Math.round((totalReserva * penalidadPorcentaje) / 100);
-
-      const condicionesDevolucion = !aplicaPenalidad
-        ? "Cancelación dentro del plazo gratuito: corresponde devolución íntegra de lo abonado/señado (si hubo pago previo), a coordinar directamente entre propietario y huésped. TuAloja no procesa devoluciones automáticamente."
-        : `Cancelación con penalidad informada del ${penalidadPorcentaje}% ($${montoPenalidadReferencial.toLocaleString("es-AR")} referenciales sobre $${totalReserva.toLocaleString("es-AR")}). Cualquier devolución, saldo de seña o compensación se coordina directamente entre propietario y huésped; TuAloja no cobra ni devuelve dinero automáticamente.`;
-
-      return {
-        fechaCancelacion: ahora.toISOString(),
-        politicaTipo: pol.tipo,
-        politicaNombre: pol.nombre,
-        horasAntesIngreso: horasAntesIngreso !== null ? Math.round(horasAntesIngreso) : null,
-        dentroPlazoGracia,
-        aplicaPenalidad,
-        penalidadPorcentaje,
-        montoPenalidadReferencial,
-        condicionesDevolucion,
-        noPresentacion: pol.noPresentacion,
-        estadoCoordinacion: "informada_pendiente_acuerdo"
-      };
-    }
     function coverFromFotos(item) {
       return item?.fotos?.find(f => f.isCover)?.url
         || item?.fotos?.[0]?.url
@@ -970,7 +948,7 @@
 
     function updateStats() {
       const confirmadas = bookingsCache.filter(x => {
-        const e = String(x.status || "").toLowerCase();
+        const e = String(x.status || x.estado || "").toLowerCase();
         return (e === "aceptada" || e === "confirmada") && !x.esBloqueoManual;
       });
 
@@ -1051,6 +1029,7 @@
             await deleteDoc(doc(db, "alojamientos", id));
             listingsCache = listingsCache.filter(x => x._docId !== id);
             renderListings();
+            refrescarPanelIcal();
             updateStats();
           } catch (error) {
             console.error(error);
@@ -1075,9 +1054,11 @@
 
       bookList.innerHTML = bookingsCache.map((r) => {
         const foto = r.foto || r.alojamientoFoto || "https://via.placeholder.com/400x300?text=Reserva";
-        const noches = calcularNoches(r.checkin, r.checkout);
+        const ini = obtenerCheckinReserva(r);
+        const fin = obtenerCheckoutReserva(r);
+        const noches = calcularNoches(ini, fin);
         const total = Number(r.total || 0);
-        const estado = String(r.status || "pendiente").toLowerCase();
+        const estado = String(r.status || r.estado || "pendiente").toLowerCase();
         const puedeAceptar = estado === "pendiente";
         const puedeRechazar = estado === "pendiente";
         const puedeChat = ["aceptada", "confirmada"].includes(estado) && !r.esBloqueoManual;
@@ -1095,25 +1076,21 @@
               </div>
 
               <div class="chips">
-                ${estadoChip(r.status)}
-                <span class="chip">${formatDate(r.checkin)} → ${formatDate(r.checkout)}</span>
+                ${estadoChip(estado)}
+                <span class="chip">${formatDate(ini)} → ${formatDate(fin)}</span>
                 <span class="chip">${Number(r.guests || 1)} huésped(es)</span>
                 <span class="chip">${noches || "-"} noche(s)</span>
                 ${total ? `<span class="chip chip-strong">Total: $${formatARS(total)}</span>` : ""}
-                ${r.esBloqueoManual ? `<span class="chip chip-warn">Externa / Manual</span>` : ""}
+                ${r.esBloqueoManual ? `<span class="chip chip-warn">${r.origen === "icalSync" ? "Sincronizada iCal" : "Externa / Manual"}</span>` : ""}
               </div>
 
               ${r.mensaje ? `<p style="margin:12px 0 0; color:#4d5678;"><strong>Mensaje:</strong> ${escapeHTML(r.mensaje)}</p>` : ""}
 
               <div class="actions">
-               <div class="actions">
                 ${puedeAceptar ? `<button class="mini-btn success" type="button" data-accept="${r._docId}">Aceptar</button>` : ""}
                 ${puedeRechazar ? `<button class="mini-btn danger" type="button" data-reject="${r._docId}">Rechazar</button>` : ""}
                 <a class="mini-btn primary" href="detalle.html?id=${encodeURIComponent(r.alojamientoId || "")}">Ver alojamiento</a>
                 ${puedeChat ? `<a class="mini-btn" href="chat.html?reserva=${encodeURIComponent(r._docId)}">Abrir chat</a>` : ""}
-                ${!["cancelada", "rechazada"].includes(estado)
-                  ? `<button class="mini-btn danger" type="button" data-cancelar="${r._docId}">Informar cancelación</button>`
-                  : ""}
               </div>
             </div>
           </article>
@@ -1126,12 +1103,14 @@
           try {
             await updateDoc(doc(db, "reservas", id), {
               status: "aceptada",
+              estado: "aceptada",
               chatHabilitado: true
             });
 
             const item = bookingsCache.find(x => x._docId === id);
             if (item) {
               item.status = "aceptada";
+              item.estado = "aceptada";
               item.chatHabilitado = true;
             }
 
@@ -1151,12 +1130,14 @@
           try {
             await updateDoc(doc(db, "reservas", id), {
               status: "rechazada",
+              estado: "rechazada",
               chatHabilitado: false
             });
 
             const item = bookingsCache.find(x => x._docId === id);
             if (item) {
               item.status = "rechazada";
+              item.estado = "rechazada";
               item.chatHabilitado = false;
             }
 
@@ -1173,7 +1154,7 @@
 
     function renderCalendar() {
       const activas = bookingsCache.filter((r) => {
-        const e = String(r.status || "").toLowerCase();
+        const e = String(r.status || r.estado || "").toLowerCase();
         return e === "aceptada" || e === "confirmada";
       });
 
@@ -1185,30 +1166,35 @@
 
       calEmpty.style.display = "none";
 
-      calList.innerHTML = activas.map((r) => `
-        <article class="calendar-row">
-          <div class="calendar-head">
-            <div>
-              <h3 style="margin:0 0 8px; color:#272d7d;">${escapeHTML(r.titulo || r.alojamientoTitulo || "Reserva")}</h3>
-              <div class="muted">Cliente / Origen: ${escapeHTML(r.huespedNombre || r.guestName || "Reserva externa")}</div>
-            </div>
+      calList.innerHTML = activas.map((r) => {
+        const origenTexto = r.origen === "icalSync"
+          ? `Sincronizada iCal (${r.resumenExterno || "Calendario externo"})`
+          : (r.huespedNombre || r.guestName || "Reserva externa");
 
-            <div style="display:flex; align-items:center; gap:10px;">
-              <div class="calendar-range">
-                ${formatDate(r.checkin)} → ${formatDate(r.checkout)}
+        return `
+          <article class="calendar-row">
+            <div class="calendar-head">
+              <div>
+                <h3 style="margin:0 0 8px; color:#272d7d;">${escapeHTML(r.titulo || r.alojamientoTitulo || "Reserva")}</h3>
+                <div class="muted">Cliente / Origen: ${escapeHTML(origenTexto)}</div>
               </div>
-              ${r.esBloqueoManual ? `<button class="mini-btn danger btn-unblock-trigger" type="button" data-unblock="${r._docId}">Liberar fechas</button>` : ""}
-            </div>
-          </div>
-        </article>
-      `).join("");
 
-      // Modificado para asegurar la vinculación del evento click en 'Liberar fechas'
+              <div style="display:flex; align-items:center; gap:10px;">
+                <div class="calendar-range">
+                  ${formatDate(obtenerCheckinReserva(r))} → ${formatDate(obtenerCheckoutReserva(r))}
+                </div>
+                ${r.esBloqueoManual && r.origen !== "icalSync" ? `<button class="mini-btn danger btn-unblock-trigger" type="button" data-unblock="${r._docId}">Liberar fechas</button>` : ""}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+
       calList.querySelectorAll(".btn-unblock-trigger").forEach(btn => {
         btn.onclick = async (e) => {
           e.preventDefault();
           const id = btn.getAttribute("data-unblock");
-          
+
           if (!confirm("¿Deseas desbloquear estas fechas del calendario?")) return;
 
           try {
@@ -1224,15 +1210,13 @@
         };
       });
     }
+
     const icalAlojamientoSelect = document.getElementById("icalAlojamientoSelect");
     const icalExportUrl = document.getElementById("icalExportUrl");
     const icalImportUrl = document.getElementById("icalImportUrl");
     const btnCopyIcal = document.getElementById("btnCopyIcal");
     const btnSaveIcal = document.getElementById("btnSaveIcal");
     const icalStatusMsg = document.getElementById("icalStatusMsg");
-
-    // Cambiá esta URL base cuando tengas tu endpoint/Cloud Function publicado
-    const ICAL_EXPORT_BASE = "https://tualoja.com/api/ical";
 
     function refrescarPanelIcal() {
       if (!icalAlojamientoSelect) return;
@@ -1241,6 +1225,7 @@
         icalAlojamientoSelect.innerHTML = `<option value="">No tenés alojamientos publicados</option>`;
         if (icalExportUrl) icalExportUrl.value = "";
         if (icalImportUrl) icalImportUrl.value = "";
+        if (icalStatusMsg) icalStatusMsg.textContent = "Publicá un alojamiento para generar su enlace .ics.";
         return;
       }
 
@@ -1262,15 +1247,15 @@
       if (!aloj) return;
 
       if (icalExportUrl) {
-        icalExportUrl.value = `${ICAL_EXPORT_BASE}/${encodeURIComponent(alojId)}.ics`;
+        icalExportUrl.value = `${ICAL_EXPORT_URL}?alojamientoId=${encodeURIComponent(alojId)}`;
       }
       if (icalImportUrl) {
         icalImportUrl.value = aloj.icalImportUrl || "";
       }
       if (icalStatusMsg) {
         icalStatusMsg.textContent = aloj.icalUltimaSync
-          ? `Última sincronización: ${aloj.icalUltimaSync}`
-          : "Guardá un enlace .ics externo para vincular este calendario.";
+          ? `Última sincronización: ${formatDate(aloj.icalUltimaSync)}`
+          : "Guardá un enlace .ics externo para vincular y sincronizar este calendario.";
       }
     }
 
@@ -1296,7 +1281,7 @@
 
       try {
         btnSaveIcal.disabled = true;
-        btnSaveIcal.textContent = "Guardando...";
+        btnSaveIcal.textContent = "Sincronizando...";
 
         await updateDoc(doc(db, "alojamientos", alojId), {
           icalImportUrl: urlLimpia,
@@ -1306,29 +1291,52 @@
         const aloj = listingsCache.find(l => l._docId === alojId);
         if (aloj) aloj.icalImportUrl = urlLimpia;
 
+        if (!urlLimpia) {
+          if (icalStatusMsg) icalStatusMsg.textContent = "✅ Enlace iCal eliminado de este alojamiento.";
+          return;
+        }
+
+        const resp = await fetch(ICAL_SYNC_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            alojamientoId: alojId,
+            icalImportUrl: urlLimpia
+          })
+        });
+
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || "No se pudo sincronizar el enlace iCal.");
+        }
+
+        if (aloj) aloj.icalUltimaSync = data.icalUltimaSync || new Date().toISOString();
+
+        if (currentUser) {
+          await cargarDatos(currentUser);
+        }
+
         if (icalStatusMsg) {
-          icalStatusMsg.textContent = urlLimpia
-            ? "✅ Enlace iCal guardado correctamente en este alojamiento."
-            : "✅ Enlace iCal eliminado de este alojamiento.";
+          icalStatusMsg.textContent = `✅ Sincronizado: ${data.creados} creados, ${data.actualizados} actualizados, ${data.eliminados} eliminados.`;
         }
       } catch (err) {
-        console.error("Error guardando enlace iCal:", err);
-        alert("No se pudo guardar el enlace iCal.");
+        console.error("Error sincronizando enlace iCal:", err);
+        if (icalStatusMsg) {
+          icalStatusMsg.textContent = `⚠️ ${err.message || "No se pudo sincronizar el enlace iCal."}`;
+        }
       } finally {
         btnSaveIcal.disabled = false;
-        btnSaveIcal.textContent = "Guardar enlace iCal";
+        btnSaveIcal.textContent = "Guardar y sincronizar iCal";
       }
     });
 
     async function cargarDatos(user) {
       try {
-        // Fetch Alojamientos
         const snapListings = await getDocs(collection(db, "alojamientos"));
         listingsCache = snapListings.docs
           .map(d => ({ _docId: d.id, ...d.data() }))
           .filter(x => esMioAlojamiento(x, user));
 
-        // Fetch Reservas
         const snapBookings = await getDocs(collection(db, "reservas"));
         bookingsCache = snapBookings.docs
           .map(d => ({ _docId: d.id, ...d.data() }))
@@ -1344,7 +1352,6 @@
       }
     }
 
-    // Auth State Listener
     onAuthStateChanged(auth, (user) => {
       if (user) {
         currentUser = user;
