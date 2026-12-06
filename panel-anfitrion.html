@@ -521,6 +521,34 @@
             + Bloquear fechas externamente
           </button>
         </div>
+        <!-- SINCRONIZACIÓN ICAL (.ics) -->
+        <div id="icalSyncBox" class="calendar-row" style="margin-bottom:14px; background:#f8f9ff; border:1px solid #dfe3f7;">
+          <h3 style="margin:0 0 6px; color:#272d7d; font-size:18px;">🔄 Sincronizar calendarios (iCal .ics)</h3>
+          <p class="muted" style="margin:0 0 12px; font-size:13px;">
+            Conectá tu alojamiento con Booking, Airbnb o Google Calendar usando enlaces .ics.
+          </p>
+
+          <label for="icalAlojamientoSelect">Alojamiento</label>
+          <select id="icalAlojamientoSelect">
+            <option value="">Seleccioná un alojamiento...</option>
+          </select>
+
+          <label for="icalExportUrl">Tu enlace iCal de TuAloja (copialo y pegalo en Booking / Airbnb)</label>
+          <div style="display:flex; gap:8px; margin-top:6px;">
+            <input id="icalExportUrl" readonly style="margin-top:0; background:#eef1fa;" placeholder="Seleccioná un alojamiento..." />
+            <button id="btnCopyIcal" class="mini-btn primary" type="button" style="white-space:nowrap;">Copiar link</button>
+          </div>
+
+          <label for="icalImportUrl">Enlace iCal externo (pegá acá el .ics de Booking, Airbnb o Google Calendar)</label>
+          <input id="icalImportUrl" type="url" placeholder="https://www.airbnb.com/calendar/ical/..." />
+
+          <div class="actions" style="margin-top:12px;">
+            <button id="btnSaveIcal" class="primary" type="button" style="padding:10px 14px; font-size:13px;">
+              Guardar enlace iCal
+            </button>
+          </div>
+          <div id="icalStatusMsg" class="muted" style="margin-top:8px; font-size:13px;"></div>
+        </div>
         <div id="calList" class="calendar-grid"></div>
         <p id="calEmpty" class="muted" style="display:none; margin-top:12px;">
           Aún no hay reservas ni fechas bloqueadas para mostrar.
@@ -1196,6 +1224,101 @@
         };
       });
     }
+    const icalAlojamientoSelect = document.getElementById("icalAlojamientoSelect");
+    const icalExportUrl = document.getElementById("icalExportUrl");
+    const icalImportUrl = document.getElementById("icalImportUrl");
+    const btnCopyIcal = document.getElementById("btnCopyIcal");
+    const btnSaveIcal = document.getElementById("btnSaveIcal");
+    const icalStatusMsg = document.getElementById("icalStatusMsg");
+
+    // Cambiá esta URL base cuando tengas tu endpoint/Cloud Function publicado
+    const ICAL_EXPORT_BASE = "https://tualoja.com/api/ical";
+
+    function refrescarPanelIcal() {
+      if (!icalAlojamientoSelect) return;
+
+      if (!listingsCache.length) {
+        icalAlojamientoSelect.innerHTML = `<option value="">No tenés alojamientos publicados</option>`;
+        if (icalExportUrl) icalExportUrl.value = "";
+        if (icalImportUrl) icalImportUrl.value = "";
+        return;
+      }
+
+      const valorPrevio = icalAlojamientoSelect.value;
+      icalAlojamientoSelect.innerHTML = listingsCache.map(l =>
+        `<option value="${l._docId}">${escapeHTML(l.titulo || "Alojamiento")}</option>`
+      ).join("");
+
+      if (valorPrevio && listingsCache.some(l => l._docId === valorPrevio)) {
+        icalAlojamientoSelect.value = valorPrevio;
+      }
+
+      cargarDatosIcalSeleccionado();
+    }
+
+    function cargarDatosIcalSeleccionado() {
+      const alojId = icalAlojamientoSelect?.value;
+      const aloj = listingsCache.find(l => l._docId === alojId);
+      if (!aloj) return;
+
+      if (icalExportUrl) {
+        icalExportUrl.value = `${ICAL_EXPORT_BASE}/${encodeURIComponent(alojId)}.ics`;
+      }
+      if (icalImportUrl) {
+        icalImportUrl.value = aloj.icalImportUrl || "";
+      }
+      if (icalStatusMsg) {
+        icalStatusMsg.textContent = aloj.icalUltimaSync
+          ? `Última sincronización: ${aloj.icalUltimaSync}`
+          : "Guardá un enlace .ics externo para vincular este calendario.";
+      }
+    }
+
+    icalAlojamientoSelect?.addEventListener("change", cargarDatosIcalSeleccionado);
+
+    btnCopyIcal?.addEventListener("click", async () => {
+      if (!icalExportUrl?.value) return;
+      try {
+        await navigator.clipboard.writeText(icalExportUrl.value);
+        if (icalStatusMsg) icalStatusMsg.textContent = "✅ Enlace iCal de TuAloja copiado al portapapeles.";
+      } catch {
+        icalExportUrl.select();
+        document.execCommand("copy");
+        if (icalStatusMsg) icalStatusMsg.textContent = "✅ Enlace copiado.";
+      }
+    });
+
+    btnSaveIcal?.addEventListener("click", async () => {
+      const alojId = icalAlojamientoSelect?.value;
+      if (!alojId) return;
+
+      const urlLimpia = String(icalImportUrl?.value || "").trim();
+
+      try {
+        btnSaveIcal.disabled = true;
+        btnSaveIcal.textContent = "Guardando...";
+
+        await updateDoc(doc(db, "alojamientos", alojId), {
+          icalImportUrl: urlLimpia,
+          icalActualizadoEn: new Date().toISOString()
+        });
+
+        const aloj = listingsCache.find(l => l._docId === alojId);
+        if (aloj) aloj.icalImportUrl = urlLimpia;
+
+        if (icalStatusMsg) {
+          icalStatusMsg.textContent = urlLimpia
+            ? "✅ Enlace iCal guardado correctamente en este alojamiento."
+            : "✅ Enlace iCal eliminado de este alojamiento.";
+        }
+      } catch (err) {
+        console.error("Error guardando enlace iCal:", err);
+        alert("No se pudo guardar el enlace iCal.");
+      } finally {
+        btnSaveIcal.disabled = false;
+        btnSaveIcal.textContent = "Guardar enlace iCal";
+      }
+    });
 
     async function cargarDatos(user) {
       try {
@@ -1214,6 +1337,7 @@
         renderListings();
         renderBookings();
         renderCalendar();
+        refrescarPanelIcal();
         updateStats();
       } catch (error) {
         console.error("Error al cargar datos de Firestore:", error);
