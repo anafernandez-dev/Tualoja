@@ -556,6 +556,21 @@
         .replaceAll("'", "&#039;");
     }
 
+    function normalizarIsoFecha(valor) {
+      if (!valor) return "";
+      if (typeof valor === "string") {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(valor.trim())) return valor.trim();
+        const d = new Date(valor);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+      }
+      if (typeof valor.toDate === "function") {
+        const d = valor.toDate();
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+      }
+      const d = new Date(valor);
+      return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+    }
+
     function calcularNoches(checkin, checkout) {
       if (!checkin || !checkout) return 0;
       const entrada = new Date(checkin + "T00:00:00");
@@ -564,72 +579,80 @@
       if (isNaN(diff) || diff <= 0) return 0;
       return Math.round(diff / (1000 * 60 * 60 * 24));
     }
+
     async function cargarRangosOcupados(alojamientoId) {
-  rangosOcupados = [];
-  if (!alojamientoId) return;
+      rangosOcupados = [];
+      if (!alojamientoId) return;
 
-  try {
-    const qy = query(
-      collection(db, "reservas"),
-      where("alojamientoId", "==", alojamientoId)
-    );
-    const snap = await getDocs(qy);
-    const estadosBloqueantes = ["aceptada", "confirmada", "bloqueada", "ocupada"];
+      try {
+        const qy = query(
+          collection(db, "reservas"),
+          where("alojamientoId", "==", alojamientoId)
+        );
+        const snap = await getDocs(qy);
+        const estadosBloqueantes = ["aceptada", "confirmada", "bloqueada", "ocupada"];
 
-    rangosOcupados = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter(r => {
-        const est = String(r.estado || r.status || "").toLowerCase();
-        return Boolean(r.checkin && r.checkout) && (estadosBloqueantes.includes(est) || r.esBloqueoManual === true);
-      })
-      .map(r => ({
-        checkin: r.checkin,
-        checkout: r.checkout,
-        motivo: r.motivo || (r.esBloqueoManual ? "Fechas bloqueadas por el anfitrión" : "Fechas ya reservadas")
-      }));
-  } catch (error) {
-    console.error("Error cargando fechas ocupadas:", error);
-  }
-}
-
-function hayChoqueFechas(checkin, checkout) {
-  if (!checkin || !checkout) return null;
-  const iniA = new Date(checkin + "T00:00:00").getTime();
-  const finA = new Date(checkout + "T00:00:00").getTime();
-  if (Number.isNaN(iniA) || Number.isNaN(finA) || finA <= iniA) return null;
-
-  for (const r of rangosOcupados) {
-    const iniB = new Date(r.checkin + "T00:00:00").getTime();
-    const finB = new Date(r.checkout + "T00:00:00").getTime();
-    if (Number.isNaN(iniB) || Number.isNaN(finB)) continue;
-
-    // Se superponen si A empieza antes de que termine B y A termina después de que empieza B
-    if (iniA < finB && finA > iniB) {
-      return r;
+        rangosOcupados = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .filter(r => {
+            const est = String(r.estado || r.status || "").toLowerCase();
+            const ini = normalizarIsoFecha(r.checkin || r.checkIn || r.fechaInicio);
+            const fin = normalizarIsoFecha(r.checkout || r.checkOut || r.fechaFin);
+            return Boolean(ini && fin) && (estadosBloqueantes.includes(est) || r.esBloqueoManual === true);
+          })
+          .map(r => {
+            const ini = normalizarIsoFecha(r.checkin || r.checkIn || r.fechaInicio);
+            const fin = normalizarIsoFecha(r.checkout || r.checkOut || r.fechaFin);
+            return {
+              checkin: ini,
+              checkout: fin,
+              motivo: r.motivo || (r.origen === "icalSync" ? (r.resumenExterno || "Bloqueo externo iCal") : (r.esBloqueoManual ? "Fechas bloqueadas por el anfitrión" : "Fechas ya reservadas"))
+            };
+          });
+      } catch (error) {
+        console.error("Error cargando fechas ocupadas:", error);
+      }
     }
-  }
-  return null;
-}
+
+    function hayChoqueFechas(checkin, checkout) {
+      if (!checkin || !checkout) return null;
+      const iniA = new Date(checkin + "T00:00:00").getTime();
+      const finA = new Date(checkout + "T00:00:00").getTime();
+      if (Number.isNaN(iniA) || Number.isNaN(finA) || finA <= iniA) return null;
+
+      for (const r of rangosOcupados) {
+        const iniB = new Date(r.checkin + "T00:00:00").getTime();
+        const finB = new Date(r.checkout + "T00:00:00").getTime();
+        if (Number.isNaN(iniB) || Number.isNaN(finB)) continue;
+
+        if (iniA < finB && finA > iniB) {
+          return r;
+        }
+      }
+      return null;
+    }
+
     function renderFechasOcupadas() {
-  const box = document.getElementById("fechasOcupadasBox");
-  if (!box) return;
+      const box = document.getElementById("fechasOcupadasBox");
+      if (!box) return;
 
-  if (!rangosOcupados.length) {
-    box.style.display = "none";
-    box.innerHTML = "";
-    return;
-  }
+      if (!rangosOcupados.length) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+      }
 
-  const items = rangosOcupados
-    .map(r => `<li><strong>${escapeHTML(r.checkin)}</strong> al <strong>${escapeHTML(r.checkout)}</strong> — ${escapeHTML(r.motivo)}</li>`)
-    .join("");
+      const items = rangosOcupados
+        .map(r => `<li><strong>${escapeHTML(r.checkin)}</strong> al <strong>${escapeHTML(r.checkout)}</strong> — ${escapeHTML(r.motivo)}</li>`)
+        .join("");
 
-  box.style.display = "block";
-  box.innerHTML = `
-    <strong>📅 Fechas no disponibles:</strong>
-    <ul style="margin:6px 0 0; padding-left:18px;">${items}</ul>
-  `;
-}
+      box.style.display = "block";
+      box.innerHTML = `
+        <strong>📅 Fechas no disponibles:</strong>
+        <ul style="margin:6px 0 0; padding-left:18px;">${items}</ul>
+      `;
+    }
+
     function formatearPrecio(valor) {
       return Number(valor || 0).toLocaleString("es-AR");
     }
@@ -890,12 +913,13 @@ function hayChoqueFechas(checkin, checkout) {
         btnReservar.classList.add("disabled");
         return;
       }
+
       const choque = hayChoqueFechas(checkin, checkout);
-if (choque) {
-  totalBox.textContent = `Esas fechas no están disponibles (${choque.checkin} al ${choque.checkout}). Probá con otro rango.`;
-  btnReservar.classList.add("disabled");
-  return;
-}
+      if (choque) {
+        totalBox.textContent = `Esas fechas no están disponibles (${choque.checkin} al ${choque.checkout}). Probá con otro rango.`;
+        btnReservar.classList.add("disabled");
+        return;
+      }
 
       const total = noches * Number(precio || 0);
       totalBox.textContent = `${guests} huésped(es) · ${noches} noche(s) · Total: $${formatearPrecio(total)}`;
@@ -919,50 +943,50 @@ if (choque) {
 
         const a = snap.data();
         const polRaw = a.politicaCancelacion || {};
-const tipoPolNormalizado = polRaw.tipo || (() => {
-  const txt = String(a.cancelacion || "").toLowerCase();
-  if (txt.includes("flexible")) return "flexible";
-  if (txt.includes("moderada")) return "moderada";
-  if (txt.includes("estricta")) return "estricta";
-  return "no_reembolsable";
-})();
+        const tipoPolNormalizado = polRaw.tipo || (() => {
+          const txt = String(a.cancelacion || "").toLowerCase();
+          if (txt.includes("flexible")) return "flexible";
+          if (txt.includes("moderada")) return "moderada";
+          if (txt.includes("estricta")) return "estricta";
+          return "no_reembolsable";
+        })();
 
-const horasGraciaPorDefecto = {
-  flexible: 24,
-  moderada: 168,
-  estricta: 336,
-  no_reembolsable: 0
-};
+        const horasGraciaPorDefecto = {
+          flexible: 24,
+          moderada: 168,
+          estricta: 336,
+          no_reembolsable: 0
+        };
 
-const plazoPorDefecto = {
-  flexible: "Cancelación gratuita hasta 24 horas antes del ingreso.",
-  moderada: "Cancelación gratuita hasta 7 días antes del ingreso.",
-  estricta: "Cancelación gratuita hasta 14 días antes del ingreso.",
-  no_reembolsable: "No se ofrece devolución por cancelación, sujeto a las condiciones informadas y aceptadas."
-};
+        const plazoPorDefecto = {
+          flexible: "Cancelación gratuita hasta 24 horas antes del ingreso.",
+          moderada: "Cancelación gratuita hasta 7 días antes del ingreso.",
+          estricta: "Cancelación gratuita hasta 14 días antes del ingreso.",
+          no_reembolsable: "No se ofrece devolución por cancelación, sujeto a las condiciones informadas y aceptadas."
+        };
 
-const politica = {
-  tipo: tipoPolNormalizado,
-  nombre: polRaw.nombre || limpiarTexto(a.cancelacion, "No reembolsable"),
-  horasGraciaAntesIngreso: polRaw.horasGraciaAntesIngreso ?? horasGraciaPorDefecto[tipoPolNormalizado] ?? 0,
-  plazoCancelacionGratuita: polRaw.plazoCancelacionGratuita || plazoPorDefecto[tipoPolNormalizado],
-  penalidadPorcentaje: Number(polRaw.penalidadPorcentaje ?? 50),
-  sena: {
-    solicita: Boolean(polRaw.sena?.solicita),
-    tipo: polRaw.sena?.tipo || "porcentaje",
-    valor: Number(polRaw.sena?.valor || 0),
-    moneda: polRaw.sena?.moneda || "ARS",
-    detalle: polRaw.sena?.detalle || ""
-  },
-  confirmacionReserva: polRaw.confirmacionReserva || "Sujeta a confirmación del propietario y acuerdo directo entre las partes.",
-  noPresentacion: polRaw.noPresentacion || a.politicaNoShow || "Si el huésped no se presenta sin aviso previo, se evalúa según las condiciones informadas y puede afectar futuras reservas."
-};
+        const politica = {
+          tipo: tipoPolNormalizado,
+          nombre: polRaw.nombre || limpiarTexto(a.cancelacion, "No reembolsable"),
+          horasGraciaAntesIngreso: polRaw.horasGraciaAntesIngreso ?? horasGraciaPorDefecto[tipoPolNormalizado] ?? 0,
+          plazoCancelacionGratuita: polRaw.plazoCancelacionGratuita || plazoPorDefecto[tipoPolNormalizado],
+          penalidadPorcentaje: Number(polRaw.penalidadPorcentaje ?? 50),
+          sena: {
+            solicita: Boolean(polRaw.sena?.solicita),
+            tipo: polRaw.sena?.tipo || "porcentaje",
+            valor: Number(polRaw.sena?.valor || 0),
+            moneda: polRaw.sena?.moneda || "ARS",
+            detalle: polRaw.sena?.detalle || ""
+          },
+          confirmacionReserva: polRaw.confirmacionReserva || "Sujeta a confirmación del propietario y acuerdo directo entre las partes.",
+          noPresentacion: polRaw.noPresentacion || a.politicaNoShow || "Si el huésped no se presenta sin aviso previo, se evalúa según las condiciones informadas y puede afectar futuras reservas."
+        };
 
-const textoSena = politica.sena.solicita
-  ? (politica.sena.tipo === "monto_fijo"
-      ? `Sí ($${formatearPrecio(politica.sena.valor)} ${politica.sena.moneda})${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`
-      : `Sí (${politica.sena.valor}%)${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`)
-  : "No solicita seña";
+        const textoSena = politica.sena.solicita
+          ? (politica.sena.tipo === "monto_fijo"
+              ? `Sí ($${formatearPrecio(politica.sena.valor)} ${politica.sena.moneda})${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`
+              : `Sí (${politica.sena.valor}%)${politica.sena.detalle ? ` — ${politica.sena.detalle}` : ""}`)
+          : "No solicita seña";
 
         const fotos = Array.isArray(a.fotos) ? a.fotos : [];
         const fotoPortada = fotos.find(f => f.isCover)?.url || fotos[0]?.url || "";
@@ -1049,16 +1073,16 @@ const textoSena = politica.sena.solicita
                   <div class="detalle-bloque">
                     <h3>Información del alojamiento</h3>
                     <div class="detalle-bloque">
-  <h3>Política de cancelación y condiciones de reserva</h3>
-  <div class="detalle-lista">
-    <div class="detalle-item"><strong>Política de cancelación:</strong> ${escapeHTML(politica.nombre)}</div>
-    <div class="detalle-item"><strong>Plazo de cancelación gratuita:</strong> ${escapeHTML(politica.plazoCancelacionGratuita)}</div>
-    <div class="detalle-item"><strong>Penalidad aplicable:</strong> ${escapeHTML(String(politica.penalidadPorcentaje))}% del importe de la reserva (si corresponde según política y plazo; acordado directamente entre las partes)</div>
-    <div class="detalle-item"><strong>Condiciones de seña:</strong> ${escapeHTML(textoSena)}</div>
-    <div class="detalle-item"><strong>Confirmación de reserva:</strong> ${escapeHTML(politica.confirmacionReserva)}</div>
-    <div class="detalle-item"><strong>No presentación:</strong> ${escapeHTML(politica.noPresentacion)}</div>
-  </div>
-</div>
+                      <h3>Política de cancelación y condiciones de reserva</h3>
+                      <div class="detalle-lista">
+                        <div class="detalle-item"><strong>Política de cancelación:</strong> ${escapeHTML(politica.nombre)}</div>
+                        <div class="detalle-item"><strong>Plazo de cancelación gratuita:</strong> ${escapeHTML(politica.plazoCancelacionGratuita)}</div>
+                        <div class="detalle-item"><strong>Penalidad aplicable:</strong> ${escapeHTML(String(politica.penalidadPorcentaje))}% del importe de la reserva (si corresponde según política y plazo; acordado directamente entre las partes)</div>
+                        <div class="detalle-item"><strong>Condiciones de seña:</strong> ${escapeHTML(textoSena)}</div>
+                        <div class="detalle-item"><strong>Confirmación de reserva:</strong> ${escapeHTML(politica.confirmacionReserva)}</div>
+                        <div class="detalle-item"><strong>No presentación:</strong> ${escapeHTML(politica.noPresentacion)}</div>
+                      </div>
+                    </div>
                     <div class="detalle-lista">
                       <div class="detalle-item"><strong>Tipo:</strong> ${escapeHTML(tipo)}</div>
                       <div class="detalle-item"><strong>Capacidad:</strong> ${huespedes} huéspedes</div>
@@ -1130,7 +1154,7 @@ const textoSena = politica.sena.solicita
                       <strong>🔒 Seguridad:</strong> TuAloja no gestiona pagos online. El pago se realiza únicamente en el alojamiento.
 Nunca transfieras dinero por adelantado ni mediante el chat interno.
 En caso de hacerlo, TuAloja no se hará responsable por posibles estafas.<br><br>
- <strong>⚠️ Importante:</strong> nunca envíes dinero antes de ver el alojamiento. Ante cualquier duda, reportá al equipo de TuAloja.<br><br>
+                      <strong>⚠️ Importante:</strong> nunca envíes dinero antes de ver el alojamiento. Ante cualquier duda, reportá al equipo de TuAloja.<br><br>
                       <strong>📌 Importante:</strong> si reservás y finalmente no vas a asistir, avisá con anticipación. La falta de presentación sin aviso puede afectar futuras reservas.
                     </div>
 
