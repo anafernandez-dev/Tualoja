@@ -610,6 +610,26 @@ function hayChoqueFechas(checkin, checkout) {
   }
   return null;
 }
+    function renderFechasOcupadas() {
+  const box = document.getElementById("fechasOcupadasBox");
+  if (!box) return;
+
+  if (!rangosOcupados.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+
+  const items = rangosOcupados
+    .map(r => `<li><strong>${escapeHTML(r.checkin)}</strong> al <strong>${escapeHTML(r.checkout)}</strong> — ${escapeHTML(r.motivo)}</li>`)
+    .join("");
+
+  box.style.display = "block";
+  box.innerHTML = `
+    <strong>📅 Fechas no disponibles:</strong>
+    <ul style="margin:6px 0 0; padding-left:18px;">${items}</ul>
+  `;
+}
     function formatearPrecio(valor) {
       return Number(valor || 0).toLocaleString("es-AR");
     }
@@ -1103,6 +1123,7 @@ const textoSena = politica.sena.solicita
                     <div class="detalle-alerta" id="totalBox">
                       Seleccioná fechas válidas para calcular el total
                     </div>
+                    <div id="fechasOcupadasBox" class="detalle-aviso" style="display:none;"></div>
 
                     <div class="detalle-aviso">
                       <strong>💳 Pago al llegar:</strong> la estadía se abona directamente al anfitrión al momento del check-in.<br><br>
@@ -1162,6 +1183,7 @@ En caso de hacerlo, TuAloja no se hará responsable por posibles estafas.<br><br
         renderMapaDetalle(a, reservaVisible, user);
         await cargarResenas(id, user);
         await cargarRangosOcupados(id);
+        renderFechasOcupadas();
 
         const checkinEl = document.getElementById("checkin");
         const checkoutEl = document.getElementById("checkout");
