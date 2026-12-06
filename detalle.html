@@ -532,6 +532,7 @@
 
     let mapaDetalle = null;
     let firebaseUser = null;
+    let rangosOcupados = [];
 
     onAuthStateChanged(auth, (user) => {
       firebaseUser = user || null;
@@ -563,7 +564,52 @@
       if (isNaN(diff) || diff <= 0) return 0;
       return Math.round(diff / (1000 * 60 * 60 * 24));
     }
+    async function cargarRangosOcupados(alojamientoId) {
+  rangosOcupados = [];
+  if (!alojamientoId) return;
 
+  try {
+    const qy = query(
+      collection(db, "reservas"),
+      where("alojamientoId", "==", alojamientoId)
+    );
+    const snap = await getDocs(qy);
+    const estadosBloqueantes = ["aceptada", "confirmada", "bloqueada", "ocupada"];
+
+    rangosOcupados = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(r => {
+        const est = String(r.estado || r.status || "").toLowerCase();
+        return Boolean(r.checkin && r.checkout) && (estadosBloqueantes.includes(est) || r.esBloqueoManual === true);
+      })
+      .map(r => ({
+        checkin: r.checkin,
+        checkout: r.checkout,
+        motivo: r.motivo || (r.esBloqueoManual ? "Fechas bloqueadas por el anfitrión" : "Fechas ya reservadas")
+      }));
+  } catch (error) {
+    console.error("Error cargando fechas ocupadas:", error);
+  }
+}
+
+function hayChoqueFechas(checkin, checkout) {
+  if (!checkin || !checkout) return null;
+  const iniA = new Date(checkin + "T00:00:00").getTime();
+  const finA = new Date(checkout + "T00:00:00").getTime();
+  if (Number.isNaN(iniA) || Number.isNaN(finA) || finA <= iniA) return null;
+
+  for (const r of rangosOcupados) {
+    const iniB = new Date(r.checkin + "T00:00:00").getTime();
+    const finB = new Date(r.checkout + "T00:00:00").getTime();
+    if (Number.isNaN(iniB) || Number.isNaN(finB)) continue;
+
+    // Se superponen si A empieza antes de que termine B y A termina después de que empieza B
+    if (iniA < finB && finA > iniB) {
+      return r;
+    }
+  }
+  return null;
+}
     function formatearPrecio(valor) {
       return Number(valor || 0).toLocaleString("es-AR");
     }
@@ -824,6 +870,12 @@
         btnReservar.classList.add("disabled");
         return;
       }
+      const choque = hayChoqueFechas(checkin, checkout);
+if (choque) {
+  totalBox.textContent = `Esas fechas no están disponibles (${choque.checkin} al ${choque.checkout}). Probá con otro rango.`;
+  btnReservar.classList.add("disabled");
+  return;
+}
 
       const total = noches * Number(precio || 0);
       totalBox.textContent = `${guests} huésped(es) · ${noches} noche(s) · Total: $${formatearPrecio(total)}`;
@@ -1109,6 +1161,7 @@ En caso de hacerlo, TuAloja no se hará responsable por posibles estafas.<br><br
 
         renderMapaDetalle(a, reservaVisible, user);
         await cargarResenas(id, user);
+        await cargarRangosOcupados(id);
 
         const checkinEl = document.getElementById("checkin");
         const checkoutEl = document.getElementById("checkout");
@@ -1140,6 +1193,11 @@ En caso de hacerlo, TuAloja no se hará responsable por posibles estafas.<br><br
 
           if (!checkin || !checkout || noches <= 0) {
             alert("Completá fechas válidas.");
+            return;
+          }
+          if (hayChoqueFechas(checkin, checkout)) {
+            alert("Las fechas seleccionadas ya están ocupadas o bloqueadas.");
+            actualizarBoxTotal(precio);
             return;
           }
 
